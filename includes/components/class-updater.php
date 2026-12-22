@@ -34,7 +34,7 @@ final class Updater extends Component {
 	public function __construct( $args = [] ) {
 
 		// Check license key.
-		if ( ! get_option( 'hp_hivepress_license_key' ) ) {
+		if ( ! $this->get_license_key() ) {
 			return;
 		}
 
@@ -63,7 +63,14 @@ final class Updater extends Component {
 	 * @return string
 	 */
 	protected function get_license_key() {
-		return implode( ',', explode( "\n", get_option( 'hp_hivepress_license_key' ) ) );
+		return implode(
+			',',
+			array_unique(
+				array_filter(
+					preg_replace( '/[^a-zA-Z0-9_-]/', '', preg_split( '/[\r\n,]+/', (string) get_option( 'hp_hivepress_license_key' ) ) )
+				)
+			)
+		);
 	}
 
 	/**
@@ -96,7 +103,10 @@ final class Updater extends Component {
 					[
 						'license_key' => $license_key,
 					]
-				)
+				),
+				[
+					'timeout' => wp_doing_cron() ? 30 : 10,
+				]
 			);
 
 			if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) !== 429 ) {
@@ -214,6 +224,10 @@ final class Updater extends Component {
 
 					// Add update.
 					$transient->response[ $theme['theme'] ] = $theme;
+				} elseif ( $version ) {
+
+					// Add no update.
+					$transient->no_update[ $theme['theme'] ] = $theme;
 				}
 			}
 		}
@@ -242,6 +256,10 @@ final class Updater extends Component {
 
 					// Add update.
 					$transient->response[ $plugin->plugin ] = $plugin;
+				} elseif ( $version ) {
+
+					// Add no update.
+					$transient->no_update[ $plugin->plugin ] = $plugin;
 				}
 			}
 		}
