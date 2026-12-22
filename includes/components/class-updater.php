@@ -115,7 +115,7 @@ final class Updater extends Component {
 			if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) < 429 ) {
 				$response = json_decode( wp_remote_retrieve_body( $response ), true );
 
-				if ( is_array( $response ) ) {
+				if ( is_array( $response ) && ! isset( $response['code'] ) ) {
 					$products = array_filter(
 						(array) hp\get_array_value( $response, 'data' ),
 						function ( $product ) {
@@ -150,7 +150,7 @@ final class Updater extends Component {
 			// Get API response.
 			$response = json_decode( wp_remote_retrieve_body( wp_remote_get( 'https://store.hivepress.io/api/v1/products', [ 'timeout' => 10 ] ) ), true );
 
-			if ( is_array( $response ) && isset( $response['data'] ) ) {
+			if ( is_array( $response ) && isset( $response['data'] ) && ! isset( $response['code'] ) ) {
 				$catalog = (array) $response['data'];
 			}
 
