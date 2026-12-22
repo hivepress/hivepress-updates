@@ -295,6 +295,11 @@ final class Updater extends Component {
 					'slug'          => $theme['theme'],
 					'version'       => $theme['new_version'],
 					'download_link' => $theme['package'],
+					'preview_url'   => $theme['url'],
+					'author'        => 'HivePress',
+					'description'   => '',
+					'rating'        => 0,
+					'num_ratings'   => 0,
 				];
 			}
 		}
