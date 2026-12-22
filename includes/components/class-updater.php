@@ -72,6 +72,8 @@ final class Updater extends Component {
 	 * @return array
 	 */
 	protected function get_products() {
+
+		// Check products.
 		if ( isset( $this->products ) ) {
 			return $this->products;
 		}
