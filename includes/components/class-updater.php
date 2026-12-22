@@ -33,6 +33,9 @@ final class Updater extends Component {
 	 */
 	public function __construct( $args = [] ) {
 
+		// Add admin notices.
+		add_filter( 'hivepress/v1/admin_notices', [ $this, 'add_admin_notices' ] );
+
 		// Check license key.
 		if ( ! $this->get_license_key() ) {
 			return;
@@ -82,7 +85,7 @@ final class Updater extends Component {
 
 		// Check products.
 		if ( isset( $this->products ) ) {
-			return $this->products;
+			return $this->products ? $this->products : [];
 		}
 
 		// Get license key.
@@ -95,7 +98,7 @@ final class Updater extends Component {
 		$products = hivepress()->cache->get_cache( $cache_key );
 
 		if ( is_null( $products ) ) {
-			$products = [];
+			$products = 0;
 
 			// Get API response.
 			$response = wp_remote_get(
@@ -109,26 +112,53 @@ final class Updater extends Component {
 				]
 			);
 
-			if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) !== 429 ) {
+			if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) < 429 ) {
 				$response = json_decode( wp_remote_retrieve_body( $response ), true );
 
-				if ( is_array( $response ) && isset( $response['data'] ) ) {
+				if ( is_array( $response ) ) {
 					$products = array_filter(
-						(array) $response['data'],
+						(array) hp\get_array_value( $response, 'data' ),
 						function ( $product ) {
 							return isset( $product['download_url'] );
 						}
 					);
 				}
-
-				// Cache products.
-				hivepress()->cache->set_cache( $cache_key, null, $products, HOUR_IN_SECONDS );
 			}
+
+			// Cache products.
+			hivepress()->cache->set_cache( $cache_key, null, $products, is_array( $products ) ? HOUR_IN_SECONDS : MINUTE_IN_SECONDS * 5 );
 		}
 
 		$this->products = $products;
 
-		return $products;
+		return $products ? $products : [];
+	}
+
+	/**
+	 * Gets catalog.
+	 *
+	 * @return array
+	 */
+	protected function get_catalog() {
+
+		// Get cached catalog.
+		$catalog = hivepress()->cache->get_cache( 'catalog' );
+
+		if ( is_null( $catalog ) ) {
+			$catalog = [];
+
+			// Get API response.
+			$response = json_decode( wp_remote_retrieve_body( wp_remote_get( 'https://store.hivepress.io/api/v1/products', [ 'timeout' => 10 ] ) ), true );
+
+			if ( is_array( $response ) && isset( $response['data'] ) ) {
+				$catalog = (array) $response['data'];
+			}
+
+			// Cache catalog.
+			hivepress()->cache->set_cache( 'catalog', null, $catalog, $catalog ? DAY_IN_SECONDS : MINUTE_IN_SECONDS * 5 );
+		}
+
+		return $catalog;
 	}
 
 	/**
@@ -201,6 +231,78 @@ final class Updater extends Component {
 		}
 
 		return $plugins;
+	}
+
+	/**
+	 * Adds admin notices.
+	 *
+	 * @param array $notices Admin notices.
+	 * @return array
+	 */
+	public function add_admin_notices( $notices ) {
+
+		// Check core notice.
+		if ( method_exists( hivepress()->admin, 'get_purchases' ) ) {
+			return $notices;
+		}
+
+		// Get purchased slugs.
+		$slugs = [];
+
+		if ( $this->get_license_key() ) {
+			$slugs = array_column( $this->get_products(), 'slug' );
+
+			// Check products.
+			if ( ! is_array( $this->products ) ) {
+				return $notices;
+			}
+		}
+
+		// Get unlicensed products.
+		$products = array_filter(
+			$this->get_catalog(),
+			function ( $product ) use ( $slugs ) {
+				if ( ! isset( $product['price'] ) || 'bundle' === $product['slug'] || in_array( $product['slug'], $slugs, true ) ) {
+					return false;
+				}
+
+				if ( 'theme' === $product['type'] ) {
+					return wp_get_theme( $product['slug'] )->exists();
+				}
+
+				return file_exists( WP_PLUGIN_DIR . '/' . $product['slug'] . '/' . $product['slug'] . '.php' );
+			}
+		);
+
+		if ( $products ) {
+
+			// Sort products.
+			$products = array_merge( wp_list_filter( $products, [ 'type' => 'theme' ] ), wp_list_filter( $products, [ 'type' => 'theme' ], 'NOT' ) );
+
+			$product_names = implode(
+				', ',
+				array_map(
+					function ( $name ) {
+						return trim( str_replace( hivepress()->get_name(), '', $name ) );
+					},
+					array_column( $products, 'name' )
+				)
+			);
+
+			// Add notice.
+			$notices[ 'license_request_' . md5( $product_names ) ] = [
+				'type'        => 'warning',
+				'dismissible' => true,
+				'text'        => sprintf(
+					/* translators: 1: settings URL, 2: unlicensed products. */
+					hp\sanitize_html( __( 'Please <a href="%1$s">add the license keys</a> for the installed premium HivePress themes and extensions to keep receiving security and feature updates: %2$s.', 'hivepress-updates' ) ),
+					esc_url( admin_url( 'admin.php?page=hp_settings&tab=integrations' ) ),
+					$product_names
+				),
+			];
+		}
+
+		return $notices;
 	}
 
 	/**
