@@ -20,6 +20,13 @@ defined( 'ABSPATH' ) || exit;
 final class Updater extends Component {
 
 	/**
+	 * Purchased products.
+	 *
+	 * @var array
+	 */
+	protected $products;
+
+	/**
 	 * Class constructor.
 	 *
 	 * @param array $args Component arguments.
@@ -40,6 +47,13 @@ final class Updater extends Component {
 		// Set plugin details.
 		add_filter( 'plugins_api', [ $this, 'set_plugin_details' ], 10, 3 );
 
+		// Set theme details.
+		add_filter( 'themes_api', [ $this, 'set_theme_details' ], 10, 3 );
+
+		// Alter products.
+		add_filter( 'hivepress/v1/components/admin/themes', [ $this, 'alter_products' ] );
+		add_filter( 'hivepress/v1/components/admin/extensions', [ $this, 'alter_products' ] );
+
 		parent::__construct( $args );
 	}
 
@@ -53,55 +67,79 @@ final class Updater extends Component {
 	}
 
 	/**
-	 * Gets themes.
+	 * Gets products.
 	 *
 	 * @return array
 	 */
-	protected function get_themes() {
+	protected function get_products() {
+		if ( isset( $this->products ) ) {
+			return $this->products;
+		}
 
 		// Get license key.
 		$license_key = $this->get_license_key();
 
 		// Get cache key.
-		$cache_key = 'themes_' . md5( $license_key );
+		$cache_key = 'products_' . md5( $license_key );
 
-		// Get cached themes.
-		$themes = hivepress()->cache->get_cache( $cache_key );
+		// Get cached products.
+		$products = hivepress()->cache->get_cache( $cache_key );
 
-		if ( is_null( $themes ) ) {
-			$themes = [];
+		if ( is_null( $products ) ) {
+			$products = [];
 
 			// Get API response.
-			$response = json_decode(
-				wp_remote_retrieve_body(
-					wp_remote_get(
-						'https://store.hivepress.io/api/v1/products?' . http_build_query(
-							[
-								'type'        => 'theme',
-								'license_key' => $license_key,
-							]
-						)
-					)
-				),
-				true
+			$response = wp_remote_get(
+				'https://store.hivepress.io/api/v1/products?' . http_build_query(
+					[
+						'license_key' => $license_key,
+					]
+				)
 			);
 
-			if ( is_array( $response ) && isset( $response['data'] ) ) {
-				foreach ( $response['data'] as $theme ) {
+			if ( ! is_wp_error( $response ) && wp_remote_retrieve_response_code( $response ) !== 429 ) {
+				$response = json_decode( wp_remote_retrieve_body( $response ), true );
 
-					// Add theme.
-					$themes[ $theme['slug'] ] = [
-						'theme'        => $theme['slug'],
-						'new_version'  => $theme['version'],
-						'requires'     => $theme['wp_min_version'],
-						'requires_php' => $theme['php_version'],
-						'url'          => $theme['buy_url'],
-						'package'      => $theme['download_url'],
-					];
+				if ( is_array( $response ) && isset( $response['data'] ) ) {
+					$products = array_filter(
+						(array) $response['data'],
+						function ( $product ) {
+							return isset( $product['download_url'] );
+						}
+					);
 				}
 
-				// Cache themes.
-				hivepress()->cache->set_cache( $cache_key, null, $themes, HOUR_IN_SECONDS );
+				// Cache products.
+				hivepress()->cache->set_cache( $cache_key, null, $products, HOUR_IN_SECONDS );
+			}
+		}
+
+		$this->products = $products;
+
+		return $products;
+	}
+
+	/**
+	 * Gets themes.
+	 *
+	 * @return array
+	 */
+	protected function get_themes() {
+		$themes = [];
+
+		foreach ( $this->get_products() as $product ) {
+			if ( 'theme' === $product['type'] ) {
+
+				// Add theme.
+				$themes[ $product['slug'] ] = [
+					'theme'        => $product['slug'],
+					'name'         => $product['name'],
+					'new_version'  => $product['version'],
+					'requires'     => $product['wp_min_version'],
+					'requires_php' => $product['php_version'],
+					'url'          => $product['buy_url'],
+					'package'      => $product['download_url'],
+				];
 			}
 		}
 
@@ -114,69 +152,39 @@ final class Updater extends Component {
 	 * @return array
 	 */
 	protected function get_plugins() {
+		$plugins = [];
 
-		// Get license key.
-		$license_key = $this->get_license_key();
+		foreach ( $this->get_products() as $product ) {
+			if ( 'extension' === $product['type'] && 'bundle' !== $product['slug'] ) {
 
-		// Get cache key.
-		$cache_key = 'plugins_' . md5( $license_key );
+				// Add plugin.
+				$plugins[ $product['slug'] ] = (object) [
+					'name'          => $product['name'],
+					'slug'          => $product['slug'],
+					'version'       => $product['version'],
+					'new_version'   => $product['version'],
+					'tested'        => $product['wp_max_version'],
+					'requires'      => $product['wp_min_version'],
+					'requires_php'  => $product['php_version'],
+					'id'            => $product['buy_url'],
+					'url'           => $product['buy_url'],
+					'package'       => $product['download_url'],
+					'download_link' => $product['download_url'],
+					'plugin'        => $product['slug'] . '/' . $product['slug'] . '.php',
+					'author'        => '<a href="https://hivepress.io/" target="_blank">HivePress</a>',
+					'banners'       => [],
+					'banners_rtl'   => [],
+					'compatibility' => (object) [],
 
-		// Get cached plugins.
-		$plugins = hivepress()->cache->get_cache( $cache_key );
+					'icons'         => [
+						'1x' => $product['image_url'],
+						'2x' => $product['image_url'],
+					],
 
-		if ( is_null( $plugins ) ) {
-			$plugins = [];
-
-			// Get API response.
-			$response = json_decode(
-				wp_remote_retrieve_body(
-					wp_remote_get(
-						'https://store.hivepress.io/api/v1/products?' . http_build_query(
-							[
-								'type'        => 'extension',
-								'license_key' => $license_key,
-							]
-						)
-					)
-				),
-				true
-			);
-
-			if ( is_array( $response ) && isset( $response['data'] ) ) {
-				foreach ( $response['data'] as $extension ) {
-
-					// Add plugin.
-					$plugins[ $extension['slug'] ] = (object) [
-						'name'          => $extension['name'],
-						'slug'          => $extension['slug'],
-						'version'       => $extension['version'],
-						'new_version'   => $extension['version'],
-						'tested'        => $extension['wp_max_version'],
-						'requires'      => $extension['wp_min_version'],
-						'requires_php'  => $extension['php_version'],
-						'id'            => $extension['buy_url'],
-						'url'           => $extension['buy_url'],
-						'package'       => $extension['download_url'],
-						'download_link' => $extension['download_url'],
-						'plugin'        => $extension['slug'] . '/' . $extension['slug'] . '.php',
-						'author'        => '<a href="https://hivepress.io/" target="_blank">HivePress</a>',
-						'banners'       => [],
-						'banners_rtl'   => [],
-						'compatibility' => (object) [],
-
-						'icons'         => [
-							'1x' => $extension['image_url'],
-							'2x' => $extension['image_url'],
-						],
-
-						'sections'      => [
-							'description' => $extension['description'],
-						],
-					];
-				}
-
-				// Cache plugins.
-				hivepress()->cache->set_cache( $cache_key, null, $plugins, HOUR_IN_SECONDS );
+					'sections'      => [
+						'description' => $product['description'],
+					],
+				];
 			}
 		}
 
@@ -261,5 +269,56 @@ final class Updater extends Component {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * Sets theme details.
+	 *
+	 * @param object $response API response.
+	 * @param string $action API action.
+	 * @param object $args Request arguments.
+	 * @return object
+	 */
+	public function set_theme_details( $response, $action, $args ) {
+		if ( 'theme_information' === $action ) {
+
+			// Get theme.
+			$theme = hp\get_array_value( $this->get_themes(), $args->slug );
+
+			if ( $theme ) {
+
+				// Set details.
+				$response = (object) [
+					'name'          => $theme['name'],
+					'slug'          => $theme['theme'],
+					'version'       => $theme['new_version'],
+					'download_link' => $theme['package'],
+				];
+			}
+		}
+
+		return $response;
+	}
+
+	/**
+	 * Alters products.
+	 *
+	 * @param array $products Product details.
+	 * @return array
+	 */
+	public function alter_products( $products ) {
+
+		// Get purchased slugs.
+		$slugs = array_column( $this->get_products(), 'slug' );
+
+		foreach ( $products as $index => $product ) {
+			if ( in_array( $product['slug'], $slugs, true ) ) {
+
+				// Set purchased flag.
+				$products[ $index ]['purchased'] = true;
+			}
+		}
+
+		return $products;
 	}
 }
