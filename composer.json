@@ -1,8 +1,19 @@
 {
-    "name": "hivepress/hivepress-updates",
-    "description": "Get updates for HivePress themes and extensions.",
-    "type": "wordpress-plugin",
-    "license": "GPL-3.0-or-later",
-    "minimum-stability": "stable",
-    "require": {}
+	"name": "hivepress/hivepress-updates",
+	"description": "Get updates for HivePress themes and extensions.",
+	"type": "wordpress-plugin",
+	"license": "GPL-3.0-or-later",
+	"minimum-stability": "stable",
+	"require": {},
+	"require-dev": {
+		"dealerdirect/phpcodesniffer-composer-installer": "^1.0",
+		"wp-coding-standards/wpcs": "^3.4",
+		"phpcompatibility/phpcompatibility-wp": "^2.1.0"
+	},
+	"config": {
+		"autoloader-suffix": "aa5c1fccfac5b33f34406bec59800e73",
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		}
+	}
 }
